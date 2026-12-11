@@ -86,7 +86,7 @@ def failure(status: int, description: str, **parameters) -> Response:
 
 
 class Session:
-    
+   
 
     def __init__(self, clock: Clock, script) -> None:
         self.clock, self.script, self.calls = clock, list(script), []
@@ -551,7 +551,7 @@ def test_a_token_of_an_unusual_shape_is_still_removed():
 
 
 def test_any_token_shaped_text_is_removed_not_only_the_configured_token():
-    """Ví dụ: Telegram hay thư viện nhắc tới một token khác (token cũ vừa đổi) trong thông báo lỗi."""
+    
     other = "987654321:BBBcccDDDeeeFFFggg_hhh-III1234567890"
     client, _, _ = client_with([failure(400, f"Bad Request near {other}")])
     result = client.send_message("x")
@@ -597,7 +597,7 @@ def test_the_send_result_can_be_recorded_by_the_repository():
 
 
 class FakeRequestsSession:
-    """Replaces requests.Session for the CLI test; never touches the network."""
+    
 
     outcome = ok(31337)
 

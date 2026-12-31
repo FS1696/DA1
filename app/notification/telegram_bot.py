@@ -1,38 +1,3 @@
-"""Telegram notifications: message formatting and sending (deployment spec sections 9.3 and 10).
-
-Responsibility (spec section 11): format and send Telegram messages with timeout and retry, and
-report the outcome (status and message_id). It never touches the database and never decides
-*whether* to alert; the pipeline owns that: it creates or reads the alert as PENDING through the
-repository, calls ``TelegramClient.send_message`` and then records the ``SendResult`` with
-``mark_alert_sent`` or ``mark_alert_failed``::
-
-    key = stock_alert_key(ticker, trading_date, rule_version)
-    alert = repo.get_or_create_pending_alert(conn, ..., dedup_key=key, message=text)
-    if not alert.is_sent:
-        result = client.send_message(alert.message)
-        if result.ok:
-            repo.mark_alert_sent(conn, alert.id, result.message_id, result.attempts)
-        else:
-            repo.mark_alert_failed(conn, alert.id, result.error, result.attempts)
-
-Sending rules (spec 6.1 and 10.2):
-
-* a message counts as sent only when Telegram answers HTTP 200 and the payload has ``ok`` true;
-* network errors, timeouts and HTTP 5xx are retried at most ``max_retries`` times with an
-  exponential backoff; HTTP 429 waits for the ``retry_after`` Telegram asks for, which takes
-  priority over the backoff and has no upper limit of its own (the number of retries is what
-  is bounded, so a run never retries forever);
-* any other 4xx (wrong token, chat not found, ...) is final and is not retried;
-* consecutive sends are at least ``min_interval_seconds`` apart;
-* delivery problems are returned in ``SendResult``, never raised.
-
-The bot token is never written to a log or to an error text: ``requests`` puts the full URL
-(with the token) in many of its exception messages, so every text is scrubbed first.
-
-Telegram's API has no idempotency key for ``sendMessage``: if the app stops after Telegram accepted
-a message but before the database says SENT, a retry can send a duplicate (spec 9.3).
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -104,12 +69,12 @@ _REDACTED: Final[str] = "<token-đã-ẩn>"
 
 
 def stock_alert_key(ticker: str, trading_date: date, rule_version: str) -> str:
-    """Dedup key of an individual alert: ``ticker|trading_date|STOCK_SIGNAL|rule_version``."""
+    
     return f"{ticker}|{trading_date.isoformat()}|{ALERT_TYPE_STOCK_SIGNAL}|{rule_version}"
 
 
 def daily_summary_key(session_date: date, rule_version: str) -> str:
-    """Dedup key of the end-of-day summary: ``DAILY_SUMMARY|session_date|rule_version``."""
+   
     return f"{ALERT_TYPE_DAILY_SUMMARY}|{session_date.isoformat()}|{rule_version}"
 
 
@@ -120,7 +85,7 @@ def daily_summary_key(session_date: date, rule_version: str) -> str:
 
 @dataclass(frozen=True)
 class WyckoffNote:
-    """One Wyckoff candidate of the session, as shown in the message."""
+   
 
     event_type: str
     support: float
@@ -130,7 +95,7 @@ class WyckoffNote:
 
 @dataclass(frozen=True)
 class StockAlert:
-    """Everything an individual alert message shows for one ticker and one session."""
+    
 
     ticker: str
     trading_date: date
@@ -152,8 +117,7 @@ class StockAlert:
 
 @dataclass(frozen=True)
 class TickerSummary:
-    """One ticker line of the end-of-day summary."""
-
+   
     ticker: str
     label: str
     total_score: int | None
@@ -162,14 +126,7 @@ class TickerSummary:
 
 @dataclass(frozen=True)
 class SendResult:
-    """Outcome of ``TelegramClient.send_message``, ready for the repository.
-
-    ok: Telegram accepted the message (HTTP 200 and ``ok`` true).
-    attempts: HTTP calls made, to be added to ``alerts.attempt_count``.
-    message_id: Telegram message id when ok (may be None if Telegram did not return one).
-    status_code: last HTTP status, None if no response arrived (timeout, connection error).
-    error: when not ok, a short text without the bot token.
-    """
+    
 
     ok: bool
     attempts: int
@@ -188,7 +145,7 @@ def _signed(score: int) -> str:
 
 
 def _fit(text: str) -> str:
-    """Cut ``text`` to Telegram's length limit (an over-long message is rejected for good)."""
+    
     if len(text) <= MAX_MESSAGE_LENGTH:
         return text
     return text[: MAX_MESSAGE_LENGTH - 1].rstrip() + "…"
@@ -210,11 +167,7 @@ def _evidence(note: WyckoffNote) -> str:
 
 
 def format_stock_alert(alert: StockAlert) -> str:
-    """Return the individual alert message of spec 10.3 (plain text, one message per ticker).
-
-    All Wyckoff candidates of the session are listed in the same message (spec 9.3). The
-    sample's closing sentence about example numbers belongs to the document, not to the message.
-    """
+    
     lines = [
         f"[BANK STOCK ALERT] {alert.ticker} | {alert.trading_date.isoformat()}",
         "",
@@ -246,12 +199,7 @@ def format_daily_summary(
     summaries: Sequence[TickerSummary],
     problems: Mapping[str, str] | None = None,
 ) -> str:
-    """Return the end-of-day summary: one independent message per session (spec 9.3).
-
-    summaries: the tickers that have a signal for ``session_date`` (any label).
-    problems: ticker -> reason for the tickers without a candle for the session or that failed
-        (spec 3.3: the summary names them).
-    """
+    
     problems = problems or {}
     lines = [
         f"[BANK STOCK DAILY SUMMARY] {session_date.isoformat()}",
@@ -282,7 +230,7 @@ def format_daily_summary(
 
 
 def format_test_message(moment: datetime) -> str:
-    """Return the sample message for the first connection test (spec 10.1, step 4)."""
+    
     return _fit("\n".join([
         f"[BANK STOCK ALERT] TEST | {moment:%Y-%m-%d %H:%M}",
         "",
@@ -313,18 +261,7 @@ def build_stock_alert(
     events: pd.DataFrame,
     settings: Settings,
 ) -> StockAlert:
-    """Build the alert of one ticker and session from the analysis results.
-
-    indicators_row: the session's row of ``calculate_indicators`` (open, close, volume, ma20, ma50,
-        rsi14, macd, macd_signal).
-    signal_row: the session's row of ``evaluate_signals`` (signal_label, total_score,
-        component_scores, reasons).
-    events: output of ``detect_wyckoff_events`` (any dates; only those dated ``trading_date`` are
-        used). May be empty.
-    settings: gives the maximum score (the sum of the five weights).
-    Raises ValueError for an INSUFFICIENT_DATA session (no alert is sent for it), a missing
-    score, or a missing or non-finite number.
-    """
+    
     label = str(signal_row["signal_label"])
     if label not in SENDABLE_LABELS:
         raise ValueError(f"không lập cảnh báo cho nhãn {label}.")
@@ -373,7 +310,7 @@ def build_stock_alert(
 
 @dataclass(frozen=True)
 class _Attempt:
-    """Result of one HTTP call: success, or a failure that may be retried after ``delay``."""
+    
 
     success: bool
     retryable: bool = False
@@ -384,12 +321,7 @@ class _Attempt:
 
 
 class TelegramClient:
-    """Send plain-text messages to one Telegram chat with timeout, retry and spacing.
 
-    settings: token, chat id, timeout, retries, backoff and spacing (``TelegramSettings``).
-    session: object with ``post(url, json=..., timeout=...)``; a ``requests.Session`` by default.
-    sleep, monotonic: injected so tests run without real waiting.
-    """
 
     def __init__(
         self,
@@ -410,10 +342,7 @@ class TelegramClient:
         self._last_attempt_at: float | None = None
 
     def send_message(self, text: str) -> SendResult:
-        """Send ``text``; return the outcome instead of raising on delivery problems.
 
-        Raises ValueError only for an empty text. A text over Telegram's limit is cut first.
-        """
         body = text.strip()
         if not body:
             raise ValueError("Nội dung tin nhắn rỗng.")
@@ -443,7 +372,7 @@ class TelegramClient:
     # -- một lần gọi HTTP -------------------------------------------------------
 
     def _wait_for_interval(self) -> None:
-        """Keep ``min_interval_seconds`` between the end of one call and the start of the next."""
+        
         if self._last_attempt_at is None:
             return
         wait = self._settings.min_interval_seconds - (self._monotonic() - self._last_attempt_at)
@@ -451,7 +380,7 @@ class TelegramClient:
             self._sleep(wait)
 
     def _clean(self, message: object) -> str:
-        """Return ``message`` without the bot token, cut to a safe length."""
+        
         cleaned = str(message).replace(self._token, _REDACTED)
         return _TOKEN_PATTERN.sub(_REDACTED, cleaned)[:MAX_ERROR_LENGTH]
 
@@ -503,7 +432,7 @@ class TelegramClient:
 
     @staticmethod
     def _retry_after(payload: dict, headers: Mapping[str, str]) -> float | None:
-        """Seconds Telegram asks to wait: JSON ``parameters.retry_after`` first, then the header."""
+        
         parameters = payload.get("parameters")
         candidates = [parameters.get("retry_after") if isinstance(parameters, dict) else None,
                       headers.get("Retry-After")]
@@ -523,7 +452,7 @@ class TelegramClient:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Send one test message to the configured chat (spec 10.1, step 4)."""
+    
     parser = argparse.ArgumentParser(description="Gửi tin nhắn thử tới nhóm Telegram đã cấu hình.")
     parser.parse_args(argv)
     try:

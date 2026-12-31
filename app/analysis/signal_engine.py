@@ -1,31 +1,3 @@
-"""Signal engine: weighted score, label and reasons for each session (spec section 9).
-
-Pure pandas module (spec section 9): no database, no Telegram. It only scores; deciding whether
-to send an alert (label change, new Wyckoff candidate, one alert per ticker per day, only the
-latest session) belongs to the pipeline.
-
-Scoring of one session T (spec 9.1; a component is its sign times its weight in SignalSettings):
-
-* trend: +1 if Close > MA20 > MA50, -1 if Close < MA20 < MA50, else 0
-* macd: +1 if MACD > Signal, -1 if MACD < Signal, 0 if they are equal
-* rsi: +1 if RSI14 >= 50, else -1; the 70/30 levels only add an overbought/oversold flag
-* wyckoff: +1 for a SPRING/SOS candidate on T, -1 for UTAD/SOW, 0 when none or when both
-  directions occur on T (a conflict, which is recorded in the reasons)
-* volume: +1 for a volume above 1.5 x Volume MA20 on a rising candle (Close > Open), -1 on a
-  falling candle (Close < Open), else 0
-
-The label comes from the total (spec 9.2). A session without enough history (fewer than
-``min_history_sessions`` = 53 completed sessions before it, the 50-session Wyckoff window plus
-3 sessions of pivot padding) or with a missing input or indicator is INSUFFICIENT_DATA: no score
-and no component scores. Such a session is never scored with a Wyckoff component that could not
-be evaluated.
-
-Input: the output of ``calculate_indicators`` (price history plus the 7 indicator columns) and
-the output of ``detect_wyckoff_events``. Output: a DataFrame with the columns the repository
-expects (``SIGNAL_COLUMNS``). Each session uses its own row and its own events only, so adding
-later rows never changes an earlier result.
-"""
-
 from __future__ import annotations
 
 import math
@@ -72,7 +44,7 @@ _TOLERANCE: Final[float] = 1e-9
 
 
 def classify_score(total: int, settings: SignalSettings) -> str:
-    """Return the label of a total score (spec 9.2): >= bullish, <= bearish, else NEUTRAL."""
+    
     if total >= settings.bullish_threshold:
         return LABEL_BULLISH
     if total <= settings.bearish_threshold:
@@ -81,7 +53,7 @@ def classify_score(total: int, settings: SignalSettings) -> str:
 
 
 def _direction(left: float, right: float) -> int:
-    """+1 if left > right, -1 if left < right, 0 if equal (within floating-point noise)."""
+    
     difference = left - right
     if abs(difference) <= _TOLERANCE:
         return 0
@@ -151,7 +123,7 @@ def _volume(
 
 
 def _rsi_flags(rsi: float, overbought: float, oversold: float) -> list[str]:
-    """Overbought/oversold flags (spec 9.1): information only, they never change the score."""
+    
     if rsi >= overbought:
         return [f"Cờ quá mua: RSI14 {rsi:.1f} >= {overbought:g} (chỉ để theo dõi, không đổi điểm)"]
     if rsi <= oversold:
@@ -190,7 +162,7 @@ def _validate_prices(prices: pd.DataFrame) -> None:
 
 
 def _events_by_date(events: pd.DataFrame) -> dict[date, set[str]]:
-    """Group Wyckoff event types by event_date; reject an unknown event type."""
+    
     if events.empty:
         return {}
     missing = [column for column in ("event_type", "event_date") if column not in events.columns]
@@ -229,25 +201,7 @@ def evaluate_signals(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> pd.DataFrame:
-    """Score every session of ``prices`` (or only those in ``start_date..end_date``).
-
-    prices: output of ``calculate_indicators`` for the FULL stored history of one ticker (the
-        number of rows before a session is the number of completed sessions before it). It is
-        not modified.
-    events: output of ``detect_wyckoff_events``; may be empty. Only the events dated exactly on a
-        session count for that session.
-    settings: weights and thresholds (``settings.signals``), RSI levels (``settings.indicators``),
-        the volume multiplier (``settings.wyckoff.volume_spike_multiplier``) and the minimum
-        history: ``settings.min_history_sessions`` (53) completed sessions BEFORE the session,
-        so the first session that is scored is the one at 0-based position 53 (the 54th row).
-    start_date, end_date: evaluate only the sessions inside this inclusive window; the sessions
-        before it still count as history.
-    Returns: DataFrame with ``SIGNAL_COLUMNS``, one row per evaluated session in date order.
-        ``total_score`` is Int64 (NA for INSUFFICIENT_DATA), ``component_scores`` a dict of
-        ints for ``COMPONENTS`` ({} when insufficient) and ``reasons`` a list of strings: one line
-        per component (also for 0 points) followed by the overbought/oversold flag if any.
-    Raises ValueError for missing columns, unsorted or repeated dates, or an unknown event type.
-    """
+    
     weights = settings.signals
     _validate_prices(prices)
     by_date = _events_by_date(events)
